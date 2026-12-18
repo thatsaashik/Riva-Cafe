@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Search, X, RotateCcw, Users } from "lucide-react";
+import {
+  Search,
+  RotateCcw,
+  Users,
+  ArrowLeft,
+  ArrowRight,
+  Phone,
+  Calendar,
+} from "lucide-react";
 import api from "../api";
 import { money } from "../utils/format";
 import OrdersTable from "../components/OrdersTable";
@@ -9,6 +17,7 @@ import Pagination from "../components/Pagination";
 export default function Customers({
   settings,
   refreshKey,
+  resetViewKey,
   onPrint,
   onMarkPaid,
   onToast,
@@ -39,18 +48,26 @@ export default function Customers({
   });
   const [loading, setLoading] = useState(true);
 
-  // Selected customer order history state
+  // Selected customer detail page state
   const [selected, setSelected] = useState(null);
   const [custOrdersData, setCustOrdersData] = useState({
     items: [],
     total: 0,
     totalPages: 1,
+    summary: null,
   });
   const [custOrderPage, setCustOrderPage] = useState(1);
+  const [custOrderLimit, setCustOrderLimit] = useState(10);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [orderFrom, setOrderFrom] = useState("");
   const [orderTo, setOrderTo] = useState("");
   const [orderStatus, setOrderStatus] = useState("");
+
+  useEffect(() => {
+    if (resetViewKey) {
+      setSelected(null);
+    }
+  }, [resetViewKey]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -104,7 +121,8 @@ export default function Customers({
       f = orderFrom,
       t = orderTo,
       ps = orderStatus,
-      p = custOrderPage
+      p = custOrderPage,
+      l = custOrderLimit
     ) => {
       if (!cust) return;
       if (f && t && f > t) {
@@ -113,7 +131,7 @@ export default function Customers({
       }
       setLoadingOrders(true);
       try {
-        const params = { page: p, limit: 8 };
+        const params = { page: p, limit: l };
         if (f) params.from = f;
         if (t) params.to = t;
         if (ps) params.paymentStatus = ps;
@@ -122,6 +140,7 @@ export default function Customers({
           items: Array.isArray(res.data?.items) ? res.data.items : [],
           total: res.data?.total || 0,
           totalPages: res.data?.totalPages || 1,
+          summary: res.data?.summary || null,
         });
       } catch (err) {
         onToast?.(
@@ -132,22 +151,32 @@ export default function Customers({
         setLoadingOrders(false);
       }
     },
-    [orderFrom, orderTo, orderStatus, custOrderPage, onToast]
+    [orderFrom, orderTo, orderStatus, custOrderPage, custOrderLimit, onToast]
   );
 
-  function viewCustomerOrders(c) {
+  function openCustomerPage(c) {
     setSelected(c);
     setOrderFrom("");
     setOrderTo("");
     setOrderStatus("");
     setCustOrderPage(1);
-    loadCustomerOrders(c, "", "", "", 1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    loadCustomerOrders(c, "", "", "", 1, custOrderLimit);
   }
 
   async function handlePay(id) {
     await onMarkPaid(id);
     await loadDirectory();
-    if (selected) loadCustomerOrders(selected);
+    if (selected) {
+      await loadCustomerOrders(
+        selected,
+        orderFrom,
+        orderTo,
+        orderStatus,
+        custOrderPage,
+        custOrderLimit
+      );
+    }
   }
 
   function resetFilters() {
@@ -161,6 +190,203 @@ export default function Customers({
     setPage(1);
   }
 
+  function resetOrderFilters() {
+    setOrderFrom("");
+    setOrderTo("");
+    setOrderStatus("");
+    setCustOrderPage(1);
+    loadCustomerOrders(selected, "", "", "", 1, custOrderLimit);
+  }
+
+  // --- Dedicated Customer Detail Page ---
+  if (selected) {
+    const summary = custOrdersData.summary || {
+      orders: selected.orders,
+      spent: selected.spent,
+      paidSpent: selected.paidSpent ?? selected.spent - (selected.unpaidAmount || 0),
+      unpaidAmount: selected.unpaidAmount || 0,
+    };
+
+    return (
+      <section className="animate-fade-up">
+        <div className="panel customer-detail-head">
+          <div className="customer-profile-meta">
+            <div className="customer-avatar-lg">
+              {selected.name?.[0]?.toUpperCase() || "C"}
+            </div>
+            <div>
+              <h3>{selected.name}</h3>
+              <div
+                className="muted"
+                style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Phone size={13} /> {selected.phone}
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Calendar size={13} /> Last visit:{" "}
+                  {new Date(selected.lastVisit || selected.updatedAt).toLocaleDateString()}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            className="outline"
+            onClick={() => setSelected(null)}
+          >
+            <ArrowLeft size={15} /> Back to Customer Directory
+          </button>
+        </div>
+
+        <div className="stats" style={{ marginTop: 0 }}>
+          <div className="stat-card highlight">
+            <span>Total Orders</span>
+            <strong>{summary.orders}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Total Spent</span>
+            <strong>{money(summary.spent, sym)}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Paid Amount</span>
+            <strong>{money(summary.paidSpent, sym)}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Pending Due (Unpaid)</span>
+            <strong className={summary.unpaidAmount > 0 ? "text-warn" : ""}>
+              {money(summary.unpaidAmount, sym)}
+            </strong>
+          </div>
+        </div>
+
+        <div className="panel">
+          <div className="panel-head">
+            <div>
+              <h3>Customer Order History ({custOrdersData.total})</h3>
+              <small className="muted">
+                All bills linked to mobile number {selected.phone}
+              </small>
+            </div>
+          </div>
+
+          <div className="compact-filters" style={{ marginBottom: 14 }}>
+            <label>
+              From
+              <input
+                type="date"
+                value={orderFrom}
+                onChange={(e) => {
+                  setOrderFrom(e.target.value);
+                  setCustOrderPage(1);
+                  loadCustomerOrders(
+                    selected,
+                    e.target.value,
+                    orderTo,
+                    orderStatus,
+                    1,
+                    custOrderLimit
+                  );
+                }}
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="date"
+                value={orderTo}
+                onChange={(e) => {
+                  setOrderTo(e.target.value);
+                  setCustOrderPage(1);
+                  loadCustomerOrders(
+                    selected,
+                    orderFrom,
+                    e.target.value,
+                    orderStatus,
+                    1,
+                    custOrderLimit
+                  );
+                }}
+              />
+            </label>
+            <label>
+              Payment Status
+              <select
+                value={orderStatus}
+                onChange={(e) => {
+                  setOrderStatus(e.target.value);
+                  setCustOrderPage(1);
+                  loadCustomerOrders(
+                    selected,
+                    orderFrom,
+                    orderTo,
+                    e.target.value,
+                    1,
+                    custOrderLimit
+                  );
+                }}
+              >
+                <option value="">All Statuses</option>
+                <option value="Paid">Paid Only</option>
+                <option value="Unpaid">Pending Due (Unpaid)</option>
+              </select>
+            </label>
+            {(orderFrom || orderTo || orderStatus) && (
+              <button className="outline" onClick={resetOrderFilters}>
+                <RotateCcw size={15} /> Reset
+              </button>
+            )}
+          </div>
+
+          {loadingOrders ? (
+            <TableSkeleton rows={5} cols={7} />
+          ) : (
+            <>
+              <OrdersTable
+                rows={custOrdersData.items}
+                currencySymbol={sym}
+                onPrint={onPrint}
+                onMarkPaid={handlePay}
+              />
+              <Pagination
+                page={custOrderPage}
+                totalPages={custOrdersData.totalPages}
+                total={custOrdersData.total}
+                limit={custOrderLimit}
+                limitOptions={[8, 10, 20, 50]}
+                loading={loadingOrders}
+                onPageChange={(nextPage) => {
+                  setCustOrderPage(nextPage);
+                  loadCustomerOrders(
+                    selected,
+                    orderFrom,
+                    orderTo,
+                    orderStatus,
+                    nextPage,
+                    custOrderLimit
+                  );
+                }}
+                onLimitChange={(nextLimit) => {
+                  setCustOrderLimit(nextLimit);
+                  setCustOrderPage(1);
+                  loadCustomerOrders(
+                    selected,
+                    orderFrom,
+                    orderTo,
+                    orderStatus,
+                    1,
+                    nextLimit
+                  );
+                }}
+              />
+            </>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  // --- Customer Directory List View ---
   return (
     <section className="animate-fade-up">
       {loading && !data.items.length ? (
@@ -180,7 +406,7 @@ export default function Customers({
             <strong>{money(data.summary.totalRevenue, sym)}</strong>
           </div>
           <div className="stat-card">
-            <span>Pending Unpaid Tab</span>
+            <span>Pending Due (Unpaid)</span>
             <strong className={data.summary.totalUnpaid > 0 ? "text-warn" : ""}>
               {money(data.summary.totalUnpaid, sym)}
             </strong>
@@ -215,7 +441,7 @@ export default function Customers({
               setPage(1);
             }}
           >
-            Has Unpaid Tab
+            Has Pending Due
           </button>
           <button
             className={`pill-btn ${status === "paid" ? "active" : ""}`}
@@ -287,7 +513,7 @@ export default function Customers({
               <option value="recent">Most Recent Visit</option>
               <option value="spent_desc">Highest Spent</option>
               <option value="orders_desc">Most Orders</option>
-              <option value="unpaid_desc">Highest Unpaid</option>
+              <option value="unpaid_desc">Highest Pending Due</option>
               <option value="name_asc">Name (A–Z)</option>
             </select>
           </label>
@@ -307,59 +533,67 @@ export default function Customers({
             <small className="muted">
               {loading
                 ? "Loading directory..."
-                : `Showing ${data.items.length} of ${data.total} customers`}
+                : `Saved customers grouped by mobile number · Showing ${data.items.length} of ${data.total}`}
             </small>
           </div>
         </div>
 
         {loading ? (
-          <TableSkeleton rows={limit > 8 ? 8 : limit} cols={7} />
+          <TableSkeleton rows={limit > 8 ? 8 : limit} cols={8} />
         ) : (
           <>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Name</th>
+                    <th>Customer</th>
                     <th>Mobile</th>
-                    <th>Total Orders</th>
+                    <th>Orders</th>
                     <th>Total Spent</th>
-                    <th>Unpaid</th>
+                    <th>Paid</th>
+                    <th>Pending Due</th>
                     <th>Last Visit</th>
-                    <th>History</th>
+                    <th>Details</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((c) => (
-                    <tr key={c._id}>
-                      <td>
-                        <b>{c.name}</b>
-                      </td>
-                      <td>{c.phone}</td>
-                      <td>{c.orders}</td>
-                      <td>
-                        <b>{money(c.spent, sym)}</b>
-                      </td>
-                      <td>
-                        {c.unpaidAmount > 0 ? (
-                          <span className="pill unpaid">
-                            {money(c.unpaidAmount, sym)}
-                          </span>
-                        ) : (
-                          <span className="muted">{money(0, sym)}</span>
-                        )}
-                      </td>
-                      <td>{new Date(c.lastVisit || c.updatedAt).toLocaleDateString()}</td>
-                      <td>
-                        <button
-                          className="text-btn"
-                          onClick={() => viewCustomerOrders(c)}
-                        >
-                          View Orders
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {data.items.map((c) => {
+                    const paidVal =
+                      c.paidSpent ?? Math.max(0, (c.spent || 0) - (c.unpaidAmount || 0));
+                    return (
+                      <tr key={c._id}>
+                        <td>
+                          <b>{c.name}</b>
+                        </td>
+                        <td>{c.phone}</td>
+                        <td>{c.orders}</td>
+                        <td>
+                          <b>{money(c.spent, sym)}</b>
+                        </td>
+                        <td>{money(paidVal, sym)}</td>
+                        <td>
+                          {c.unpaidAmount > 0 ? (
+                            <span className="pill unpaid">
+                              {money(c.unpaidAmount, sym)} Due
+                            </span>
+                          ) : (
+                            <span className="pill settled">Settled</span>
+                          )}
+                        </td>
+                        <td>
+                          {new Date(c.lastVisit || c.updatedAt).toLocaleDateString()}
+                        </td>
+                        <td>
+                          <button
+                            className="outline view-orders-btn"
+                            onClick={() => openCustomerPage(c)}
+                          >
+                            View Orders <ArrowRight size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -386,91 +620,6 @@ export default function Customers({
           </>
         )}
       </div>
-
-      {selected && (
-        <div className="panel animate-fade-up">
-          <div className="panel-head">
-            <div>
-              <h3>
-                Orders for {selected.name} ({selected.phone})
-              </h3>
-              <small className="muted">
-                {selected.orders} orders · Total Spent:{" "}
-                {money(selected.spent, sym)}
-              </small>
-            </div>
-            <button className="icon-btn" onClick={() => setSelected(null)}>
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="filter-controls" style={{ marginTop: 12 }}>
-            <label>
-              From
-              <input
-                type="date"
-                value={orderFrom}
-                onChange={(e) => {
-                  setOrderFrom(e.target.value);
-                  setCustOrderPage(1);
-                  loadCustomerOrders(selected, e.target.value, orderTo, orderStatus, 1);
-                }}
-              />
-            </label>
-            <label>
-              To
-              <input
-                type="date"
-                value={orderTo}
-                onChange={(e) => {
-                  setOrderTo(e.target.value);
-                  setCustOrderPage(1);
-                  loadCustomerOrders(selected, orderFrom, e.target.value, orderStatus, 1);
-                }}
-              />
-            </label>
-            <label>
-              Payment Status
-              <select
-                value={orderStatus}
-                onChange={(e) => {
-                  setOrderStatus(e.target.value);
-                  setCustOrderPage(1);
-                  loadCustomerOrders(selected, orderFrom, orderTo, e.target.value, 1);
-                }}
-              >
-                <option value="">All</option>
-                <option value="Paid">Paid</option>
-                <option value="Unpaid">Unpaid</option>
-              </select>
-            </label>
-          </div>
-
-          {loadingOrders ? (
-            <TableSkeleton rows={4} cols={7} />
-          ) : (
-            <>
-              <OrdersTable
-                rows={custOrdersData.items}
-                currencySymbol={sym}
-                onPrint={onPrint}
-                onMarkPaid={handlePay}
-              />
-              <Pagination
-                page={custOrderPage}
-                totalPages={custOrdersData.totalPages}
-                total={custOrdersData.total}
-                limit={8}
-                loading={loadingOrders}
-                onPageChange={(nextPage) => {
-                  setCustOrderPage(nextPage);
-                  loadCustomerOrders(selected, orderFrom, orderTo, orderStatus, nextPage);
-                }}
-              />
-            </>
-          )}
-        </div>
-      )}
     </section>
   );
 }

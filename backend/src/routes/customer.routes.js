@@ -222,11 +222,35 @@ router.get("/:id/orders", auth, async (req, res, next) => {
       return res.json(orders);
     }
 
-    const [items, total] = await Promise.all([
+    const [items, total, [summaryAgg]] = await Promise.all([
       Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
       Order.countDocuments(filter),
+      Order.aggregate([
+        { $match: { customer: new mongoose.Types.ObjectId(req.params.id) } },
+        {
+          $group: {
+            _id: null,
+            orders: { $sum: 1 },
+            spent: { $sum: "$total" },
+            paidSpent: {
+              $sum: { $cond: [{ $eq: ["$paymentStatus", "Paid"] }, "$total", 0] },
+            },
+            unpaidAmount: {
+              $sum: { $cond: [{ $eq: ["$paymentStatus", "Unpaid"] }, "$total", 0] },
+            },
+          },
+        },
+      ]),
     ]);
-    res.json(paginatedResponse(items, total, page, limit));
+    res.json({
+      ...paginatedResponse(items, total, page, limit),
+      summary: {
+        orders: summaryAgg?.orders || 0,
+        spent: summaryAgg?.spent || 0,
+        paidSpent: summaryAgg?.paidSpent || 0,
+        unpaidAmount: summaryAgg?.unpaidAmount || 0,
+      },
+    });
   } catch (err) {
     next(err);
   }

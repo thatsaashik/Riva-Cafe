@@ -495,3 +495,14 @@ html[data-theme="dark"] .page-num-btn.active{background:#e11d48;border-color:#e1
 .input-invalid{border-color:#e11d48!important;box-shadow:0 0 0 3px #e11d481a!important}
 @keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin .8s linear infinite}
+
+/* Customer Detail View & Compact Filter Alignment */
+.customer-detail-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.customer-profile-meta{display:flex;align-items:center;gap:14px}
+.customer-avatar-lg{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#e11d48,#f59e0b);color:#fff;font:800 18px Manrope;display:grid;place-items:center;flex-shrink:0}
+.customer-profile-meta h3{margin:0 0 3px;font:800 19px Manrope}
+.compact-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.compact-filters label{flex:0 1 180px;min-width:155px}
+.view-orders-btn{padding:6px 12px;font-size:12px;border-radius:8px}
+.pill.settled{background:#eef4ec;color:#47713c}
+html[data-theme="dark"] .pill.settled{background:#1f2e22;color:#86efac}

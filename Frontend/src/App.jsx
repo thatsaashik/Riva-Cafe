@@ -47,6 +47,7 @@ export default function App() {
   });
   const [lastOrder, setLastOrder] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [customersResetKey, setCustomersResetKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [confirmState, setConfirmState] = useState({ open: false });
@@ -191,7 +192,12 @@ export default function App() {
         <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
           <Sidebar
             tab={tab}
-            setTab={setTab}
+            setTab={(nextTab) => {
+              if (nextTab === "customers") {
+                setCustomersResetKey((k) => k + 1);
+              }
+              setTab(nextTab);
+            }}
             user={user}
             cafeName={settings?.cafeName}
             categoriesCount={counts.categories}
@@ -296,6 +302,7 @@ export default function App() {
               <Customers
                 settings={settings}
                 refreshKey={refreshKey}
+                resetViewKey={customersResetKey}
                 onPrint={setLastOrder}
                 onMarkPaid={handleMarkPaid}
                 onToast={addToast}
