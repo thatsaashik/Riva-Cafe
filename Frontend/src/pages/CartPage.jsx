@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Plus,
   Minus,
@@ -13,7 +13,6 @@ import { money } from "../utils/format";
 export default function CartPage({
   cart,
   setCart,
-  customers,
   settings,
   onOrderPlaced,
   onToast,
@@ -26,6 +25,9 @@ export default function CartPage({
 
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [matchedCustomers, setMatchedCustomers] = useState([]);
+  const [searchingCust, setSearchingCust] = useState(false);
+
   const [discount, setDiscount] = useState(0);
   const [taxRate, setTaxRate] = useState(settings?.defaultTaxRate || 0);
   const [paymentMethod, setPaymentMethod] = useState(paymentMethods[0]);
@@ -44,17 +46,31 @@ export default function CartPage({
     }
   }, [settings]);
 
-  const matchedCustomers = useMemo(() => {
-    const q = customerPhone.trim() || customerName.trim().toLowerCase();
-    if (!q || q.length < 2) return [];
-    return customers
-      .filter(
-        (c) =>
-          c.phone.includes(q) ||
-          c.name.toLowerCase().includes(q.toLowerCase())
-      )
-      .slice(0, 5);
-  }, [customers, customerPhone, customerName]);
+  useEffect(() => {
+    const q = customerPhone.trim() || customerName.trim();
+    if (q.length < 2) {
+      setMatchedCustomers([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      setSearchingCust(true);
+      try {
+        const { data } = await api.get("/customers", {
+          params: { q, limit: 5 },
+        });
+        if (active) setMatchedCustomers(Array.isArray(data) ? data : []);
+      } catch {
+        if (active) setMatchedCustomers([]);
+      } finally {
+        if (active) setSearchingCust(false);
+      }
+    }, 280);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [customerPhone, customerName]);
 
   const totalItems = cart.reduce((s, x) => s + x.quantity, 0);
   const subtotal = cart.reduce((s, x) => s + x.price * x.quantity, 0);
@@ -80,7 +96,8 @@ export default function CartPage({
   function selectCustomer(c) {
     setCustomerName(c.name);
     setCustomerPhone(c.phone);
-    setErrors((e) => ({ ...e, customerPhone: "" }));
+    setMatchedCustomers([]);
+    setErrors((e) => ({ ...e, customerPhone: "", customerName: "" }));
   }
 
   function validateOrder() {
@@ -89,15 +106,24 @@ export default function CartPage({
       onToast("Your cart is empty. Add items from the menu first.", "error");
       return false;
     }
+    const name = customerName.trim();
     const phone = customerPhone.trim();
+    if (name.length > 80) {
+      nextErrors.customerName = "Customer name must be 80 characters or fewer";
+    }
     if (phone && !/^\d{10}$/.test(phone)) {
       nextErrors.customerPhone = "Mobile number must be exactly 10 digits";
     }
-    if (Number(discount) < 0 || Number(discount) > subtotal) {
+    const numDiscount = Number(discount);
+    if (!Number.isFinite(numDiscount) || numDiscount < 0 || numDiscount > subtotal) {
       nextErrors.discount = `Discount must be between 0 and ${money(subtotal, sym)}`;
     }
-    if (Number(taxRate) < 0 || Number(taxRate) > 100) {
+    const numTax = Number(taxRate);
+    if (!Number.isFinite(numTax) || numTax < 0 || numTax > 100) {
       nextErrors.taxRate = "Tax must be 0–100%";
+    }
+    if (notes.trim().length > 500) {
+      nextErrors.notes = "Notes must be 500 characters or fewer";
     }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
@@ -128,6 +154,7 @@ export default function CartPage({
       setCart([]);
       setCustomerName("");
       setCustomerPhone("");
+      setMatchedCustomers([]);
       setDiscount(0);
       setTaxRate(settings?.defaultTaxRate ?? 0);
       setNotes("");
@@ -148,9 +175,9 @@ export default function CartPage({
         </div>
         <h3>Your Order Cart is Empty</h3>
         <p className="muted">
-          Go to the Private Menu and tap items as the customer tells you their order.
+          Pick items from the Cafe Menu to build a customer bill.
         </p>
-        <button className="primary" onClick={onBackToMenu} style={{ marginTop: 14 }}>
+        <button className="primary" style={{ marginTop: 14 }} onClick={onBackToMenu}>
           <ArrowLeft size={16} /> Back to Cafe Menu
         </button>
       </section>
@@ -162,193 +189,207 @@ export default function CartPage({
       <div className="panel">
         <div className="panel-head">
           <div>
-            <h3>Selected Order Items ({totalItems})</h3>
-            <small className="muted">Review quantities or add more items</small>
+            <h3>Selected Items ({totalItems})</h3>
+            <small className="muted">Adjust quantities or remove items</small>
           </div>
-          <div style={{ display: "flex", gap: 10 }}>
+          <div style={{ display: "flex", gap: 8 }}>
             <button className="outline" onClick={onBackToMenu}>
-              <ArrowLeft size={15} /> Add More Items
+              <Plus size={15} /> Add More
             </button>
             <button className="text-btn" onClick={() => setCart([])}>
-              <Trash2 size={14} /> Clear Cart
+              Clear All
             </button>
           </div>
         </div>
 
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Unit Price</th>
-                <th>Quantity</th>
-                <th>Line Total</th>
-                <th>Remove</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cart.map((x) => (
-                <tr key={x.cartKey} className="animate-slide-in">
-                  <td>
-                    <b>{x.name}</b>
-                    {x.variant && x.variant !== "Regular" && (
-                      <small className="cell-sub">{x.variant}</small>
-                    )}
-                  </td>
-                  <td>{money(x.price, sym)}</td>
-                  <td>
-                    <div className="qty">
-                      <button onClick={() => changeQty(x.cartKey, -1)}>
-                        <Minus size={14} />
-                      </button>
-                      <b>{x.quantity}</b>
-                      <button onClick={() => changeQty(x.cartKey, 1)}>
-                        <Plus size={14} />
-                      </button>
-                    </div>
-                  </td>
-                  <td>
-                    <b>{money(x.price * x.quantity, sym)}</b>
-                  </td>
-                  <td>
-                    <button
-                      className="icon-btn danger"
-                      onClick={() => removeItem(x.cartKey)}
-                      title="Remove item"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="cart-items" style={{ maxHeight: "none" }}>
+          {cart.map((item) => (
+            <div className="cart-row" key={item.cartKey}>
+              <div>
+                <b>{item.name}</b>
+                <small>
+                  {item.variant} · {money(item.price, sym)} each
+                </small>
+              </div>
+              <div className="qty">
+                <button
+                  type="button"
+                  onClick={() => changeQty(item.cartKey, -1)}
+                  aria-label="Decrease"
+                >
+                  <Minus size={13} />
+                </button>
+                <span>{item.quantity}</span>
+                <button
+                  type="button"
+                  onClick={() => changeQty(item.cartKey, 1)}
+                  aria-label="Increase"
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <strong>{money(item.price * item.quantity, sym)}</strong>
+                <button
+                  type="button"
+                  className="icon-btn danger"
+                  onClick={() => removeItem(item.cartKey)}
+                  title="Remove item"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
-      <div className="panel cart-panel">
-        <h3>Customer & Billing Details</h3>
-
-        <div className="form-grid" style={{ marginTop: 10 }}>
-          <label>
-            Customer Name
-            <input
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Customer name"
-            />
-          </label>
-          <label className={errors.customerPhone ? "has-error" : ""}>
-            Mobile Number
-            <input
-              value={customerPhone}
-              onChange={(e) => {
-                const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 10);
-                setCustomerPhone(digitsOnly);
-                if (errors.customerPhone)
-                  setErrors({ ...errors, customerPhone: "" });
-              }}
-              placeholder="10-digit mobile"
-              inputMode="numeric"
-              maxLength={10}
-            />
-            {errors.customerPhone && (
-              <small className="field-error">{errors.customerPhone}</small>
-            )}
-          </label>
+      <div className="panel">
+        <div className="panel-head">
+          <h3>Customer & Billing Details</h3>
         </div>
 
-        {matchedCustomers.length > 0 && (
-          <div className="customer-suggestions">
-            <small className="muted">Returning customers:</small>
-            <div className="suggestion-chips">
-              {matchedCustomers.map((c) => (
-                <button
-                  type="button"
-                  key={c._id}
-                  className="chip"
-                  onClick={() => selectCustomer(c)}
-                >
-                  {c.name} · {c.phone}
-                </button>
-              ))}
+        <div className="cart-form">
+          <div className="two-col">
+            <label>
+              Customer Mobile
+              <input
+                type="tel"
+                maxLength={10}
+                className={errors.customerPhone ? "input-invalid" : ""}
+                value={customerPhone}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/\D/g, "").slice(0, 10);
+                  setCustomerPhone(val);
+                  if (errors.customerPhone)
+                    setErrors((p) => ({ ...p, customerPhone: "" }));
+                }}
+                placeholder="10-digit mobile"
+              />
+              {errors.customerPhone && (
+                <span className="field-error">{errors.customerPhone}</span>
+              )}
+            </label>
+            <label>
+              Customer Name
+              <input
+                maxLength={80}
+                className={errors.customerName ? "input-invalid" : ""}
+                value={customerName}
+                onChange={(e) => {
+                  setCustomerName(e.target.value);
+                  if (errors.customerName)
+                    setErrors((p) => ({ ...p, customerName: "" }));
+                }}
+                placeholder="Walk-in customer"
+              />
+              {errors.customerName && (
+                <span className="field-error">{errors.customerName}</span>
+              )}
+            </label>
+          </div>
+
+          {(searchingCust || matchedCustomers.length > 0) && (
+            <div className="customer-suggestions">
+              <small className="muted">
+                {searchingCust ? "Searching saved customers..." : "Existing customers:"}
+              </small>
+              <div className="chip-row">
+                {matchedCustomers.map((c) => (
+                  <button
+                    key={c._id}
+                    type="button"
+                    className="chip"
+                    onClick={() => selectCustomer(c)}
+                  >
+                    {c.name} · {c.phone}
+                  </button>
+                ))}
+              </div>
             </div>
+          )}
+
+          <div className="two-col">
+            <label>
+              Discount ({sym})
+              <input
+                type="number"
+                min="0"
+                step="1"
+                className={errors.discount ? "input-invalid" : ""}
+                value={discount}
+                onChange={(e) => {
+                  setDiscount(e.target.value);
+                  setErrors((er) => ({ ...er, discount: "" }));
+                }}
+              />
+              {errors.discount && (
+                <span className="field-error">{errors.discount}</span>
+              )}
+            </label>
+            <label>
+              Tax / GST (%)
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                className={errors.taxRate ? "input-invalid" : ""}
+                value={taxRate}
+                onChange={(e) => {
+                  setTaxRate(e.target.value);
+                  setErrors((er) => ({ ...er, taxRate: "" }));
+                }}
+              />
+              {errors.taxRate && (
+                <span className="field-error">{errors.taxRate}</span>
+              )}
+            </label>
           </div>
-        )}
 
-        <div className="form-grid">
-          <label className={errors.discount ? "has-error" : ""}>
-            Discount ({sym})
-            <input
-              type="number"
-              min="0"
-              value={discount}
-              onChange={(e) => {
-                setDiscount(e.target.value);
-                if (errors.discount) setErrors({ ...errors, discount: "" });
-              }}
-            />
-            {errors.discount && (
-              <small className="field-error">{errors.discount}</small>
-            )}
-          </label>
-          <label className={errors.taxRate ? "has-error" : ""}>
-            Tax / GST (%)
-            <input
-              type="number"
-              min="0"
-              value={taxRate}
-              onChange={(e) => {
-                setTaxRate(e.target.value);
-                if (errors.taxRate) setErrors({ ...errors, taxRate: "" });
-              }}
-            />
-            {errors.taxRate && (
-              <small className="field-error">{errors.taxRate}</small>
-            )}
-          </label>
-        </div>
-
-        <div style={{ marginBottom: 12 }}>
-          <label style={{ marginBottom: 6 }}>Payment Method</label>
-          <div className="cat-pills" style={{ margin: 0 }}>
-            {paymentMethods.map((m) => (
-              <button
-                type="button"
-                key={m}
-                className={`pill-btn ${paymentMethod === m ? "active" : ""}`}
-                onClick={() => setPaymentMethod(m)}
+          <div className="two-col">
+            <label>
+              Payment Method
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
               >
-                {m}
-              </button>
-            ))}
+                {paymentMethods.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Payment Status
+              <select
+                value={paymentStatus}
+                onChange={(e) => setPaymentStatus(e.target.value)}
+              >
+                <option value="Paid">Paid</option>
+                <option value="Unpaid">Unpaid / Pay Later</option>
+              </select>
+            </label>
           </div>
-        </div>
 
-        <div className="form-grid" style={{ marginTop: 8 }}>
           <label>
-            Payment Status
-            <select
-              value={paymentStatus}
-              onChange={(e) => setPaymentStatus(e.target.value)}
-            >
-              <option>Paid</option>
-              <option>Unpaid</option>
-            </select>
-          </label>
-          <label>
-            Notes
+            Order Notes
             <input
+              maxLength={500}
+              className={errors.notes ? "input-invalid" : ""}
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Less sugar, parcel..."
+              onChange={(e) => {
+                setNotes(e.target.value);
+                if (errors.notes) setErrors((p) => ({ ...p, notes: "" }));
+              }}
+              placeholder="Less sugar, parcel, table #..."
             />
+            {errors.notes && <span className="field-error">{errors.notes}</span>}
           </label>
         </div>
 
         <div className="totals">
           <div>
-            <span>Subtotal ({totalItems} items)</span>
+            <span>Subtotal</span>
             <b>{money(subtotal, sym)}</b>
           </div>
           {safeDiscount > 0 && (
@@ -357,7 +398,7 @@ export default function CartPage({
               <b>- {money(safeDiscount, sym)}</b>
             </div>
           )}
-          {taxAmount > 0 && (
+          {Number(taxRate) > 0 && (
             <div>
               <span>Tax ({taxRate}%)</span>
               <b>{money(taxAmount, sym)}</b>
@@ -371,13 +412,13 @@ export default function CartPage({
 
         <button
           className="primary full"
-          disabled={submitting}
+          disabled={!cart.length || submitting}
           onClick={placeOrder}
         >
           <Printer size={16} />
           {submitting
             ? "Placing Order..."
-            : `Place Order & Print Bill · ${money(total, sym)}`}
+            : `Place Order & Print Bill (${money(total, sym)})`}
         </button>
       </div>
     </section>

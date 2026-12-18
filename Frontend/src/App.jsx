@@ -38,13 +38,16 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem("cafe_sidebar_collapsed") === "true"
   );
-  const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [prices, setPrices] = useState([]);
-  const [customers, setCustomers] = useState([]);
   const [settings, setSettings] = useState(null);
+  const [counts, setCounts] = useState({
+    categories: 0,
+    products: 0,
+    prices: 0,
+    customers: 0,
+  });
   const [lastOrder, setLastOrder] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [confirmState, setConfirmState] = useState({ open: false });
 
@@ -77,33 +80,30 @@ export default function App() {
       .finally(() => setChecking(false));
   }, []);
 
-  useEffect(() => {
-    if (user) refresh();
-  }, [user]);
+  const refreshBootstrap = useCallback(
+    async ({ bumpPage = true } = {}) => {
+      setRefreshing(true);
+      try {
+        const { data } = await api.get("/settings/bootstrap");
+        if (data?.settings) setSettings(data.settings);
+        if (data?.counts) setCounts(data.counts);
+        if (bumpPage) setRefreshKey((k) => k + 1);
+      } catch (err) {
+        addToast(
+          err.response?.data?.message || "Could not connect to backend API.",
+          "error",
+          "Connection Error"
+        );
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [addToast]
+  );
 
-  async function refresh() {
-    try {
-      const [cat, prod, pr, cust, setRes] = await Promise.all([
-        api.get("/categories"),
-        api.get("/products"),
-        api.get("/prices"),
-        api.get("/customers"),
-        api.get("/settings"),
-      ]);
-      setCategories(Array.isArray(cat.data) ? cat.data : []);
-      setProducts(Array.isArray(prod.data) ? prod.data : []);
-      setPrices(Array.isArray(pr.data) ? pr.data : []);
-      setCustomers(Array.isArray(cust.data) ? cust.data : []);
-      setSettings(setRes.data && typeof setRes.data === "object" ? setRes.data : null);
-      setRefreshKey((k) => k + 1);
-    } catch (err) {
-      addToast(
-        err.response?.data?.message || "Could not connect to backend API (port 5000).",
-        "error",
-        "Connection Error"
-      );
-    }
-  }
+  useEffect(() => {
+    if (user) refreshBootstrap({ bumpPage: false });
+  }, [user, refreshBootstrap]);
 
   function logout() {
     localStorage.removeItem("cafe_token");
@@ -119,13 +119,21 @@ export default function App() {
       "success",
       "Order Placed!"
     );
-    await refresh();
+    await refreshBootstrap();
   }
 
   async function handleMarkPaid(orderId) {
-    await api.patch(`/orders/${orderId}/pay`);
-    addToast("Order marked as Paid.", "success");
-    await refresh();
+    try {
+      await api.patch(`/orders/${orderId}/pay`);
+      addToast("Order marked as Paid.", "success");
+      await refreshBootstrap({ bumpPage: false });
+    } catch (err) {
+      addToast(
+        err.response?.data?.message || "Could not mark order as paid",
+        "error"
+      );
+      throw err;
+    }
   }
 
   function toggleSidebar() {
@@ -186,10 +194,10 @@ export default function App() {
             setTab={setTab}
             user={user}
             cafeName={settings?.cafeName}
-            categoriesCount={categories.length}
-            productsCount={products.length}
-            pricesCount={prices.length}
-            customersCount={customers.length}
+            categoriesCount={counts.categories}
+            productsCount={counts.products}
+            pricesCount={counts.prices}
+            customersCount={counts.customers}
             collapsed={sidebarCollapsed}
             onToggleCollapse={toggleSidebar}
             onLogout={logout}
@@ -227,26 +235,28 @@ export default function App() {
                 </button>
                 <button
                   className="outline"
+                  disabled={refreshing}
                   onClick={async () => {
-                    await refresh();
-                    addToast("Data synced with MongoDB.", "info");
+                    await refreshBootstrap();
+                    addToast("Active page synced with database.", "info");
                   }}
                 >
-                  <RefreshCw size={16} /> Refresh
+                  <RefreshCw size={16} className={refreshing ? "spin" : ""} />
+                  {refreshing ? "Syncing..." : "Refresh"}
                 </button>
               </div>
             </header>
 
             {tab === "neworder" && (
               <NewOrder
-                products={products}
-                categories={categories}
                 cart={cart}
                 settings={settings}
+                refreshKey={refreshKey}
                 onAddToCart={addToCart}
                 onChangeQty={changeCartQty}
                 onOpenCart={() => setTab("cart")}
                 onGoToAdmin={() => setTab("admin_categories")}
+                onToast={addToast}
               />
             )}
 
@@ -254,7 +264,6 @@ export default function App() {
               <CartPage
                 cart={cart}
                 setCart={setCart}
-                customers={customers}
                 settings={settings}
                 onOrderPlaced={handleOrderPlaced}
                 onToast={addToast}
@@ -264,13 +273,12 @@ export default function App() {
 
             {tab === "dashboard" && (
               <Dashboard
-                productsCount={products.length}
-                customers={customers}
                 settings={settings}
                 refreshKey={refreshKey}
                 onViewAllOrders={() => setTab("orders")}
                 onPrint={setLastOrder}
                 onMarkPaid={handleMarkPaid}
+                onToast={addToast}
               />
             )}
 
@@ -280,12 +288,14 @@ export default function App() {
                 refreshKey={refreshKey}
                 onPrint={setLastOrder}
                 onMarkPaid={handleMarkPaid}
+                onToast={addToast}
               />
             )}
 
             {tab === "customers" && (
               <Customers
                 settings={settings}
+                refreshKey={refreshKey}
                 onPrint={setLastOrder}
                 onMarkPaid={handleMarkPaid}
                 onToast={addToast}
@@ -295,11 +305,9 @@ export default function App() {
             {tab.startsWith("admin_") && (
               <AdminPanel
                 section={tab.replace("admin_", "")}
-                categories={categories}
-                products={products}
-                prices={prices}
                 settings={settings}
-                onRefresh={refresh}
+                refreshKey={refreshKey}
+                onSyncCounts={() => refreshBootstrap({ bumpPage: false })}
                 onToast={addToast}
                 onConfirm={askConfirm}
               />

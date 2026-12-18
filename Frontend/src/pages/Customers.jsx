@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  Search,
-  X,
-  RotateCcw,
-  ChevronLeft,
-  ChevronRight,
-  Users,
-} from "lucide-react";
+import { Search, X, RotateCcw, Users } from "lucide-react";
 import api from "../api";
 import { money } from "../utils/format";
 import OrdersTable from "../components/OrdersTable";
+import { StatsSkeleton, TableSkeleton } from "../components/Skeleton";
+import Pagination from "../components/Pagination";
 
-export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
+export default function Customers({
+  settings,
+  refreshKey,
+  onPrint,
+  onMarkPaid,
+  onToast,
+}) {
   const sym = settings?.currencySymbol || "₹";
 
   // Directory filters & pagination state
@@ -23,6 +24,7 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
   const [minSpent, setMinSpent] = useState("");
   const [sortBy, setSortBy] = useState("recent");
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(12);
 
   const [data, setData] = useState({
     items: [],
@@ -35,11 +37,16 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
       repeatCount: 0,
     },
   });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   // Selected customer order history state
   const [selected, setSelected] = useState(null);
-  const [custOrders, setCustOrders] = useState([]);
+  const [custOrdersData, setCustOrdersData] = useState({
+    items: [],
+    total: 0,
+    totalPages: 1,
+  });
+  const [custOrderPage, setCustOrderPage] = useState(1);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [orderFrom, setOrderFrom] = useState("");
   const [orderTo, setOrderTo] = useState("");
@@ -54,11 +61,19 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
   }, [search]);
 
   const loadDirectory = useCallback(async () => {
+    if (from && to && from > to) {
+      onToast?.("'Visit From' date cannot be after 'Visit To' date", "error");
+      return;
+    }
+    if (minSpent !== "" && Number(minSpent) < 0) {
+      onToast?.("Min Spent cannot be negative", "error");
+      return;
+    }
     setLoading(true);
     try {
       const params = {
         page,
-        limit: 12,
+        limit,
         sortBy,
         status,
       };
@@ -77,28 +92,47 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
     } finally {
       setLoading(false);
     }
-  }, [page, sortBy, status, debouncedSearch, from, to, minSpent, onToast]);
+  }, [page, limit, sortBy, status, debouncedSearch, from, to, minSpent, onToast]);
 
   useEffect(() => {
     loadDirectory();
-  }, [loadDirectory]);
+  }, [loadDirectory, refreshKey]);
 
   const loadCustomerOrders = useCallback(
-    async (cust, f = orderFrom, t = orderTo, ps = orderStatus) => {
+    async (
+      cust,
+      f = orderFrom,
+      t = orderTo,
+      ps = orderStatus,
+      p = custOrderPage
+    ) => {
       if (!cust) return;
+      if (f && t && f > t) {
+        onToast?.("'From' date cannot be after 'To' date", "error");
+        return;
+      }
       setLoadingOrders(true);
       try {
-        const params = {};
+        const params = { page: p, limit: 8 };
         if (f) params.from = f;
         if (t) params.to = t;
         if (ps) params.paymentStatus = ps;
         const res = await api.get(`/customers/${cust._id}/orders`, { params });
-        setCustOrders(res.data);
+        setCustOrdersData({
+          items: Array.isArray(res.data?.items) ? res.data.items : [],
+          total: res.data?.total || 0,
+          totalPages: res.data?.totalPages || 1,
+        });
+      } catch (err) {
+        onToast?.(
+          err.response?.data?.message || "Failed to load customer orders",
+          "error"
+        );
       } finally {
         setLoadingOrders(false);
       }
     },
-    [orderFrom, orderTo, orderStatus]
+    [orderFrom, orderTo, orderStatus, custOrderPage, onToast]
   );
 
   function viewCustomerOrders(c) {
@@ -106,7 +140,8 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
     setOrderFrom("");
     setOrderTo("");
     setOrderStatus("");
-    loadCustomerOrders(c, "", "", "");
+    setCustOrderPage(1);
+    loadCustomerOrders(c, "", "", "", 1);
   }
 
   async function handlePay(id) {
@@ -128,26 +163,30 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
 
   return (
     <section className="animate-fade-up">
-      <div className="stats" style={{ marginTop: 0 }}>
-        <div className="stat-card highlight">
-          <span>Matching Customers</span>
-          <strong>{data.summary.totalCustomers}</strong>
+      {loading && !data.items.length ? (
+        <StatsSkeleton count={4} />
+      ) : (
+        <div className="stats" style={{ marginTop: 0 }}>
+          <div className="stat-card highlight">
+            <span>Matching Customers</span>
+            <strong>{data.summary.totalCustomers}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Repeat Customers (2+)</span>
+            <strong>{data.summary.repeatCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Customer Revenue</span>
+            <strong>{money(data.summary.totalRevenue, sym)}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Pending Unpaid Tab</span>
+            <strong className={data.summary.totalUnpaid > 0 ? "text-warn" : ""}>
+              {money(data.summary.totalUnpaid, sym)}
+            </strong>
+          </div>
         </div>
-        <div className="stat-card">
-          <span>Repeat Customers (2+)</span>
-          <strong>{data.summary.repeatCount}</strong>
-        </div>
-        <div className="stat-card">
-          <span>Customer Revenue</span>
-          <strong>{money(data.summary.totalRevenue, sym)}</strong>
-        </div>
-        <div className="stat-card">
-          <span>Pending Unpaid Tab</span>
-          <strong className={data.summary.totalUnpaid > 0 ? "text-warn" : ""}>
-            {money(data.summary.totalUnpaid, sym)}
-          </strong>
-        </div>
-      </div>
+      )}
 
       <div className="filter-bar panel">
         <div className="period-pills">
@@ -266,86 +305,85 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
               Customer Directory
             </h3>
             <small className="muted">
-              Showing {data.items.length} of {data.total} customers
+              {loading
+                ? "Loading directory..."
+                : `Showing ${data.items.length} of ${data.total} customers`}
             </small>
           </div>
-          {loading && <span className="muted">Loading...</span>}
         </div>
 
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Mobile</th>
-                <th>Total Orders</th>
-                <th>Total Spent</th>
-                <th>Unpaid</th>
-                <th>Last Visit</th>
-                <th>History</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((c) => (
-                <tr key={c._id}>
-                  <td>
-                    <b>{c.name}</b>
-                  </td>
-                  <td>{c.phone}</td>
-                  <td>{c.orders}</td>
-                  <td>
-                    <b>{money(c.spent, sym)}</b>
-                  </td>
-                  <td>
-                    {c.unpaidAmount > 0 ? (
-                      <span className="pill unpaid">
-                        {money(c.unpaidAmount, sym)}
-                      </span>
-                    ) : (
-                      <span className="muted">{money(0, sym)}</span>
-                    )}
-                  </td>
-                  <td>{new Date(c.lastVisit || c.updatedAt).toLocaleDateString()}</td>
-                  <td>
-                    <button
-                      className="text-btn"
-                      onClick={() => viewCustomerOrders(c)}
-                    >
-                      View Orders
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {loading ? (
+          <TableSkeleton rows={limit > 8 ? 8 : limit} cols={7} />
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Mobile</th>
+                    <th>Total Orders</th>
+                    <th>Total Spent</th>
+                    <th>Unpaid</th>
+                    <th>Last Visit</th>
+                    <th>History</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((c) => (
+                    <tr key={c._id}>
+                      <td>
+                        <b>{c.name}</b>
+                      </td>
+                      <td>{c.phone}</td>
+                      <td>{c.orders}</td>
+                      <td>
+                        <b>{money(c.spent, sym)}</b>
+                      </td>
+                      <td>
+                        {c.unpaidAmount > 0 ? (
+                          <span className="pill unpaid">
+                            {money(c.unpaidAmount, sym)}
+                          </span>
+                        ) : (
+                          <span className="muted">{money(0, sym)}</span>
+                        )}
+                      </td>
+                      <td>{new Date(c.lastVisit || c.updatedAt).toLocaleDateString()}</td>
+                      <td>
+                        <button
+                          className="text-btn"
+                          onClick={() => viewCustomerOrders(c)}
+                        >
+                          View Orders
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-        {!loading && !data.items.length && (
-          <div className="empty">
-            No matching customers found. Try adjusting your filters.
-          </div>
-        )}
+            {!data.items.length && (
+              <div className="empty">
+                No matching customers found. Try adjusting your filters.
+              </div>
+            )}
 
-        {data.totalPages > 1 && (
-          <div className="pagination-bar">
-            <button
-              className="outline"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              <ChevronLeft size={16} /> Previous
-            </button>
-            <span className="muted">
-              Page <b>{page}</b> of <b>{data.totalPages}</b>
-            </span>
-            <button
-              className="outline"
-              disabled={page >= data.totalPages}
-              onClick={() => setPage((p) => Math.min(data.totalPages, p + 1))}
-            >
-              Next <ChevronRight size={16} />
-            </button>
-          </div>
+            <Pagination
+              page={page}
+              totalPages={data.totalPages}
+              total={data.total}
+              limit={limit}
+              limitOptions={[10, 12, 25, 50]}
+              loading={loading}
+              onPageChange={setPage}
+              onLimitChange={(nextLimit) => {
+                setLimit(nextLimit);
+                setPage(1);
+              }}
+            />
+          </>
         )}
       </div>
 
@@ -374,7 +412,8 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
                 value={orderFrom}
                 onChange={(e) => {
                   setOrderFrom(e.target.value);
-                  loadCustomerOrders(selected, e.target.value, orderTo, orderStatus);
+                  setCustOrderPage(1);
+                  loadCustomerOrders(selected, e.target.value, orderTo, orderStatus, 1);
                 }}
               />
             </label>
@@ -385,7 +424,8 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
                 value={orderTo}
                 onChange={(e) => {
                   setOrderTo(e.target.value);
-                  loadCustomerOrders(selected, orderFrom, e.target.value, orderStatus);
+                  setCustOrderPage(1);
+                  loadCustomerOrders(selected, orderFrom, e.target.value, orderStatus, 1);
                 }}
               />
             </label>
@@ -395,7 +435,8 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
                 value={orderStatus}
                 onChange={(e) => {
                   setOrderStatus(e.target.value);
-                  loadCustomerOrders(selected, orderFrom, orderTo, e.target.value);
+                  setCustOrderPage(1);
+                  loadCustomerOrders(selected, orderFrom, orderTo, e.target.value, 1);
                 }}
               >
                 <option value="">All</option>
@@ -406,14 +447,27 @@ export default function Customers({ settings, onPrint, onMarkPaid, onToast }) {
           </div>
 
           {loadingOrders ? (
-            <div className="empty">Loading customer orders...</div>
+            <TableSkeleton rows={4} cols={7} />
           ) : (
-            <OrdersTable
-              rows={custOrders}
-              currencySymbol={sym}
-              onPrint={onPrint}
-              onMarkPaid={handlePay}
-            />
+            <>
+              <OrdersTable
+                rows={custOrdersData.items}
+                currencySymbol={sym}
+                onPrint={onPrint}
+                onMarkPaid={handlePay}
+              />
+              <Pagination
+                page={custOrderPage}
+                totalPages={custOrdersData.totalPages}
+                total={custOrdersData.total}
+                limit={8}
+                loading={loadingOrders}
+                onPageChange={(nextPage) => {
+                  setCustOrderPage(nextPage);
+                  loadCustomerOrders(selected, orderFrom, orderTo, orderStatus, nextPage);
+                }}
+              />
+            </>
           )}
         </div>
       )}

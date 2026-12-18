@@ -3,14 +3,17 @@ import mongoose from "mongoose";
 import { Customer } from "../models/Customer.js";
 import { Order } from "../models/Order.js";
 import { auth } from "../middleware/auth.js";
+import {
+  escapeRegex,
+  isValidObjectId,
+  paginatedResponse,
+  parseDateRange,
+  parsePagination,
+} from "../utils/validate.js";
 
 const router = Router();
 
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function buildCustomerPipeline({ q, status, from, to, minSpent, maxSpent, sortBy }) {
+function buildCustomerPipeline({ q, status, start, end, minSpent, maxSpent, sortBy }) {
   const preMatch = {};
   if (q) {
     const safe = escapeRegex(q);
@@ -18,12 +21,12 @@ function buildCustomerPipeline({ q, status, from, to, minSpent, maxSpent, sortBy
   }
 
   const orderDateMatch = {};
-  if (from) orderDateMatch.$gte = new Date(`${from}T00:00:00`);
-  if (to) orderDateMatch.$lte = new Date(`${to}T23:59:59.999`);
+  if (start) orderDateMatch.$gte = start;
+  if (end) orderDateMatch.$lte = end;
 
   const lookupPipeline = [
     { $match: { $expr: { $eq: ["$customer", "$$custId"] } } },
-    ...(from || to ? [{ $match: { createdAt: orderDateMatch } }] : []),
+    ...(start || end ? [{ $match: { createdAt: orderDateMatch } }] : []),
     {
       $group: {
         _id: null,
@@ -44,7 +47,7 @@ function buildCustomerPipeline({ q, status, from, to, minSpent, maxSpent, sortBy
   if (status === "unpaid") postMatch.unpaidAmount = { $gt: 0 };
   if (status === "paid") postMatch.unpaidAmount = { $eq: 0 };
   if (status === "repeat") postMatch.orders = { $gte: 2 };
-  if (from || to) postMatch.orders = { ...(postMatch.orders || {}), $gt: 0 };
+  if (start || end) postMatch.orders = { ...(postMatch.orders || {}), $gt: 0 };
 
   if (minSpent !== undefined && minSpent !== "" && Number.isFinite(Number(minSpent))) {
     postMatch.spent = { ...(postMatch.spent || {}), $gte: Number(minSpent) };
@@ -99,8 +102,9 @@ function buildCustomerPipeline({ q, status, from, to, minSpent, maxSpent, sortBy
 router.get("/", auth, async (req, res, next) => {
   try {
     const q = String(req.query.q || "").trim();
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const pipeline = buildCustomerPipeline({ q, sortBy: "recent" });
-    pipeline.push({ $limit: 100 });
+    pipeline.push({ $limit: limit });
     res.json(await Customer.aggregate(pipeline));
   } catch (err) {
     next(err);
@@ -112,20 +116,36 @@ router.get("/directory", auth, async (req, res, next) => {
   try {
     const q = String(req.query.q || "").trim();
     const status = String(req.query.status || "all");
-    const from = req.query.from ? String(req.query.from) : "";
-    const to = req.query.to ? String(req.query.to) : "";
+    if (!["all", "repeat", "unpaid", "paid"].includes(status)) {
+      return res.status(400).json({ message: "Invalid customer status filter" });
+    }
+
+    const { start, end, error } = parseDateRange(req.query.from, req.query.to);
+    if (error) return res.status(400).json({ message: error });
+
     const minSpent = req.query.minSpent;
     const maxSpent = req.query.maxSpent;
+    if (minSpent !== undefined && minSpent !== "") {
+      const n = Number(minSpent);
+      if (!Number.isFinite(n) || n < 0) {
+        return res.status(400).json({ message: "Minimum spent must be 0 or greater" });
+      }
+    }
+    if (maxSpent !== undefined && maxSpent !== "") {
+      const n = Number(maxSpent);
+      if (!Number.isFinite(n) || n < 0) {
+        return res.status(400).json({ message: "Maximum spent must be 0 or greater" });
+      }
+    }
+
     const sortBy = String(req.query.sortBy || "recent");
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 15));
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePagination(req.query, 12);
 
     const basePipeline = buildCustomerPipeline({
       q,
       status,
-      from,
-      to,
+      start,
+      end,
       minSpent,
       maxSpent,
       sortBy,
@@ -161,11 +181,7 @@ router.get("/directory", auth, async (req, res, next) => {
     };
 
     res.json({
-      items: result?.items || [],
-      total: meta.total,
-      page,
-      limit,
-      totalPages: Math.max(1, Math.ceil(meta.total / limit)),
+      ...paginatedResponse(result?.items || [], meta.total, page, limit),
       summary: {
         totalCustomers: meta.total,
         totalRevenue: meta.totalRevenue,
@@ -180,20 +196,37 @@ router.get("/directory", auth, async (req, res, next) => {
 
 router.get("/:id/orders", auth, async (req, res, next) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid customer" });
     }
     const { from, to, paymentStatus } = req.query;
+    const { start, end, error } = parseDateRange(from, to);
+    if (error) return res.status(400).json({ message: error });
+
     const filter = { customer: new mongoose.Types.ObjectId(req.params.id) };
-    if (from || to) filter.createdAt = {};
-    if (from) filter.createdAt.$gte = new Date(`${from}T00:00:00`);
-    if (to) filter.createdAt.$lte = new Date(`${to}T23:59:59.999`);
-    if (paymentStatus && ["Paid", "Unpaid"].includes(paymentStatus)) {
+    if (start || end) {
+      filter.createdAt = {};
+      if (start) filter.createdAt.$gte = start;
+      if (end) filter.createdAt.$lte = end;
+    }
+    if (paymentStatus) {
+      if (!["Paid", "Unpaid"].includes(paymentStatus)) {
+        return res.status(400).json({ message: "Invalid payment status filter" });
+      }
       filter.paymentStatus = paymentStatus;
     }
 
-    const orders = await Order.find(filter).sort({ createdAt: -1 }).limit(200);
-    res.json(orders);
+    const { hasPagination, page, limit, skip } = parsePagination(req.query, 8);
+    if (!hasPagination) {
+      const orders = await Order.find(filter).sort({ createdAt: -1 }).limit(200);
+      return res.json(orders);
+    }
+
+    const [items, total] = await Promise.all([
+      Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+      Order.countDocuments(filter),
+    ]);
+    res.json(paginatedResponse(items, total, page, limit));
   } catch (err) {
     next(err);
   }

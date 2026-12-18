@@ -451,3 +451,47 @@ html[data-theme="dark"] .variant-chip.active-var{background:#2a171c;border-color
 .password-toggle:hover{color:#27332b;background:#edf0eb}
 html[data-theme="dark"] .password-toggle{color:#9e968d}
 html[data-theme="dark"] .password-toggle:hover{color:#f3efe9;background:#26221f}
+
+/* Shimmer Skeletons */
+@keyframes rivaShimmer{
+  0%{background-position:200% 0}
+  100%{background-position:-200% 0}
+}
+.skeleton-box{
+  display:block;
+  background:linear-gradient(90deg,#ebe8e2 25%,#f7f5f0 50%,#ebe8e2 75%);
+  background-size:200% 100%;
+  animation:rivaShimmer 1.35s ease-in-out infinite;
+}
+html[data-theme="dark"] .skeleton-box{
+  background:linear-gradient(90deg,#26231f 25%,#332e29 50%,#26231f 75%);
+  background-size:200% 100%;
+}
+.skeleton-menu-card{pointer-events:none;overflow:hidden}
+.skeleton-card{pointer-events:none}
+
+/* Enhanced Pagination */
+.pagination-bar{flex-wrap:wrap;gap:12px}
+.pagination-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.pagination-size{display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:600}
+.pagination-size select{width:auto;margin-top:0;padding:6px 10px;font-size:12px;border-radius:8px}
+.pagination-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.page-btn{padding:7px 11px;font-size:12px}
+.page-numbers{display:inline-flex;align-items:center;gap:4px}
+.page-num-btn{min-width:32px;height:32px;padding:0 8px;border:1px solid #dfe5dd;background:#fff;color:#34443a;border-radius:8px;font-size:12px;font-weight:700;display:grid;place-items:center;transition:.15s}
+.page-num-btn:hover:not(:disabled){border-color:#e11d48;color:#e11d48}
+.page-num-btn.active{background:#e11d48;border-color:#e11d48;color:#fff;box-shadow:0 3px 10px #e11d482e}
+.page-num-btn:disabled{opacity:.5;cursor:not-allowed}
+.page-dots{padding:0 4px;color:#849087;font-size:12px}
+html[data-theme="dark"] .pagination-bar{border-top-color:#2b2723}
+html[data-theme="dark"] .page-num-btn{background:#23201d;border-color:#342f2a;color:#ded8cf}
+html[data-theme="dark"] .page-num-btn:hover:not(:disabled){border-color:#fb7185;color:#fb7185}
+html[data-theme="dark"] .page-num-btn.active{background:#e11d48;border-color:#e11d48;color:#fff}
+
+/* Admin List Toolbar & Validation Highlights */
+.list-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.list-toolbar .search-input-wrap{max-width:290px;min-width:200px;flex:1}
+.list-toolbar select{width:auto;margin-top:0;min-width:170px}
+.input-invalid{border-color:#e11d48!important;box-shadow:0 0 0 3px #e11d481a!important}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin .8s linear infinite}

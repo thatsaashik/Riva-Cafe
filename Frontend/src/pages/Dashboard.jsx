@@ -1,41 +1,71 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import api from "../api";
 import { money, today, startOfMonth, startOfYear } from "../utils/format";
 import OrdersTable from "../components/OrdersTable";
+import {
+  BreakdownSkeleton,
+  StatsSkeleton,
+  TableSkeleton,
+} from "../components/Skeleton";
 
 export default function Dashboard({
-  productsCount,
-  customers,
   settings,
   refreshKey,
   onViewAllOrders,
   onPrint,
   onMarkPaid,
+  onToast,
 }) {
   const sym = settings?.currencySymbol || "₹";
   const [period, setPeriod] = useState("today");
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(today());
   const [customerId, setCustomerId] = useState("");
+  const [customers, setCustomers] = useState([]);
   const [dash, setDash] = useState({});
   const [recentOrders, setRecentOrders] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  async function load(f = from, t = to, cId = customerId) {
-    setLoading(true);
-    try {
-      const params = { from: f, to: t };
-      if (cId) params.customerId = cId;
-      const [d, o] = await Promise.all([
-        api.get("/dashboard", { params }),
-        api.get("/orders", { params }),
-      ]);
-      setDash(d.data);
-      setRecentOrders(o.data.slice(0, 8));
-    } finally {
-      setLoading(false);
-    }
-  }
+  useEffect(() => {
+    let active = true;
+    api
+      .get("/customers", { params: { limit: 100 } })
+      .then((r) => {
+        if (active) setCustomers(Array.isArray(r.data) ? r.data : []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  const load = useCallback(
+    async (f = from, t = to, cId = customerId) => {
+      if (f && t && f > t) {
+        onToast?.("'From' date cannot be after 'To' date", "error");
+        return;
+      }
+      setLoading(true);
+      try {
+        const params = { from: f, to: t };
+        if (cId) params.customerId = cId;
+        const [d, o] = await Promise.all([
+          api.get("/dashboard", { params }),
+          api.get("/orders", { params: { ...params, page: 1, limit: 8 } }),
+        ]);
+        setDash(d.data || {});
+        setRecentOrders(Array.isArray(o.data?.items) ? o.data.items : []);
+      } catch (err) {
+        onToast?.(
+          err.response?.data?.message || "Failed to load dashboard data",
+          "error"
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [from, to, customerId, onToast]
+  );
 
   useEffect(() => {
     load(from, to, customerId);
@@ -65,7 +95,7 @@ export default function Dashboard({
   }
 
   return (
-    <section>
+    <section className="animate-fade-up">
       <div className="filter-bar panel">
         <div className="period-pills">
           <button
@@ -138,26 +168,30 @@ export default function Dashboard({
         </div>
       </div>
 
-      <div className="stats">
-        <div className="stat-card highlight">
-          <span>Paid Revenue</span>
-          <strong>{money(dash.revenue, sym)}</strong>
+      {loading ? (
+        <StatsSkeleton count={4} />
+      ) : (
+        <div className="stats">
+          <div className="stat-card highlight">
+            <span>Paid Revenue</span>
+            <strong>{money(dash.revenue, sym)}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Paid Orders</span>
+            <strong>{dash.orders || 0}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Average Order</span>
+            <strong>{money(dash.average, sym)}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Unpaid / Tab ({dash.unpaidCount || 0})</span>
+            <strong className={dash.unpaidTotal > 0 ? "text-warn" : ""}>
+              {money(dash.unpaidTotal, sym)}
+            </strong>
+          </div>
         </div>
-        <div className="stat-card">
-          <span>Paid Orders</span>
-          <strong>{dash.orders || 0}</strong>
-        </div>
-        <div className="stat-card">
-          <span>Average Order</span>
-          <strong>{money(dash.average, sym)}</strong>
-        </div>
-        <div className="stat-card">
-          <span>Unpaid / Tab ({dash.unpaidCount || 0})</span>
-          <strong className={dash.unpaidTotal > 0 ? "text-warn" : ""}>
-            {money(dash.unpaidTotal, sym)}
-          </strong>
-        </div>
-      </div>
+      )}
 
       <div className="dash-grid">
         <div className="panel">
@@ -165,7 +199,9 @@ export default function Dashboard({
             <h3>Payment Breakdown</h3>
             <span className="muted">Paid orders</span>
           </div>
-          {dash.paymentBreakdown?.length ? (
+          {loading ? (
+            <BreakdownSkeleton rows={3} />
+          ) : dash.paymentBreakdown?.length ? (
             <div className="breakdown-list">
               {dash.paymentBreakdown.map((p) => (
                 <div className="breakdown-row" key={p._id}>
@@ -185,9 +221,11 @@ export default function Dashboard({
         <div className="panel">
           <div className="panel-head">
             <h3>Top Selling Items</h3>
-            <span className="muted">{productsCount} menu items total</span>
+            <span className="muted">{dash.productsCount ?? 0} menu items total</span>
           </div>
-          {dash.topItems?.length ? (
+          {loading ? (
+            <TableSkeleton rows={5} cols={3} />
+          ) : dash.topItems?.length ? (
             <div className="table-wrap">
               <table>
                 <thead>
@@ -223,7 +261,16 @@ export default function Dashboard({
             View all orders →
           </button>
         </div>
-        <OrdersTable rows={recentOrders} currencySymbol={sym} onPrint={onPrint} onMarkPaid={handlePay} />
+        {loading ? (
+          <TableSkeleton rows={5} cols={6} />
+        ) : (
+          <OrdersTable
+            rows={recentOrders}
+            currencySymbol={sym}
+            onPrint={onPrint}
+            onMarkPaid={handlePay}
+          />
+        )}
       </div>
     </section>
   );
