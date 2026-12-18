@@ -53,6 +53,15 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 
+app.use("/api", async (_req, _res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use("/api/auth", authRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/products", productRoutes);
@@ -67,6 +76,10 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ message: err.message || "Server error" });
 });
 
-const port = process.env.PORT || 5000;
-await connectDB();
-app.listen(port, () => console.log(`Cafe POS API running on ${port}`));
+if (!process.env.VERCEL) {
+  const port = process.env.PORT || 5000;
+  await connectDB();
+  app.listen(port, () => console.log(`Cafe POS API running on ${port}`));
+}
+
+export default app;
